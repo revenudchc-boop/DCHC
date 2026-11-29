@@ -62,21 +62,52 @@ if (process.env.ITEM_ID) {
   }
   process.exit(0);
 }
-const pend = await (await fetch(WORKER_URL + '/api/outbox/pending', { headers: h })).json();
-if (!pend.enabled) { console.log('sending is OFF in the app, nothing sent'); process.exit(0); }
-const tr = nodemailer.createTransport({ service: 'gmail', auth: { user: EMAIL_USER, pass: EMAIL_PASS } });
-let sent = 0, failed = 0; const sentRows = [];
-for (const m of pend.rows || []) {
-  try {
-    if (m.kind && m.kind.endsWith('_telegram')) {
-      if (!TELEGRAM_BOT_TOKEN || !TELEGRAM_CHAT_ID) throw new Error('telegram not configured');
-      const t = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: TELEGRAM_CHAT_ID, parse_mode: 'HTML', text: m.kind === 'payment_admin_telegram' ? paymentTelegram(m.subject, m.payload) : telegramText(m.subject, m.payload), parse_mode: 'HTML' }) });
-      if (!t.ok) throw new Error('telegram ' + t.status);
-    } else await tr.sendMail({ from: EMAIL_USER, to: m.recipients.join(','), subject: m.subject, html: m.kind === 'payment_admin_email' ? paymentEmail(m.payload, process.env.SITE_URL || 'https://revenudchc-boop.github.io/DCHC-Inv-Turso-v2/', m.lang) : invoiceEmail(m.payload, m.lang, process.env.SITE_URL || 'https://revenudchc-boop.github.io/DCHC-Inv-Turso-v2/', m.kind) });
-    await fetch(WORKER_URL + '/api/outbox/mark', { method: 'POST', headers: h, body: JSON.stringify({ id: m.id, status: 'sent' }) }); sent++; if (m.kind && m.kind.endsWith('_customer')) sentRows.push({ kind: m.kind, username: m.username || m.payload.username, count: Number(m.payload.count || 0) });
-  } catch (e) {
-    await fetch(WORKER_URL + '/api/outbox/mark', { method: 'POST', headers: h, body: JSON.stringify({ id: m.id, status: 'failed', error: String(e.message).slice(0, 120) }) }); failed++;
-  }
+
+async function alertOwner(text) {
+  try { if (TELEGRAM_BOT_TOKEN && TELEGRAM_CHAT_ID) await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: TELEGRAM_CHAT_ID, text, parse_mode: 'HTML' }) }); } catch {}
 }
-console.log(`sent ${sent}, failed ${failed}`);
-await tgSummary(sentRows);
+const SITE = 'https://revenudchc-boop.github.io/DCHC-Inv/';
+try {
+  const resp = await fetch(WORKER_URL + '/api/outbox/pending', { headers: h });
+  if (!resp.ok) throw new Error('pending status ' + resp.status);
+  const pend = await resp.json();
+  if (!pend.enabled) { console.log('sending is OFF in the app, nothing sent'); process.exit(0); }
+  const tr = nodemailer.createTransport({ service: 'gmail', auth: { user: EMAIL_USER, pass: EMAIL_PASS } });
+  // old schedule: invoices every 5 minutes, credit notes every 10 minutes. Credit notices wait for the next even 5-minute slot.
+  const creditSlot = Math.floor(new Date().getUTCMinutes() / 5) % 2 === 0;
+  let sent = 0, failed = 0, waiting = 0; const sentRows = [];
+  for (const m of pend.rows || []) {
+    if (m.kind === 'credit_customer' && !creditSlot) { waiting++; continue; }
+    try {
+      if (m.kind === 'payment_admin_telegram') {
+        if (!TELEGRAM_BOT_TOKEN || !TELEGRAM_CHAT_ID) throw new Error('telegram not configured');
+        const t = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: TELEGRAM_CHAT_ID, parse_mode: 'HTML', text: paymentTelegram(m.subject, m.payload) }) });
+        if (!t.ok) throw new Error('telegram ' + t.status);
+      } else if (m.kind === 'payment_admin_email') {
+        await tr.sendMail({ from: EMAIL_USER, to: m.recipients.join(','), subject: m.subject, html: paymentEmail(m.payload, SITE, m.lang) });
+      } else if (m.kind === 'invoice_customer' || m.kind === 'credit_customer') {
+        await tr.sendMail({ from: EMAIL_USER, to: m.recipients.join(','), subject: m.subject, html: invoiceEmail(m.payload, m.lang || 'ar', SITE, m.kind) });
+      } else throw new Error('unknown kind');
+      await fetch(WORKER_URL + '/api/outbox/mark', { method: 'POST', headers: h, body: JSON.stringify({ id: m.id, status: 'sent' }) }); sent++;
+      if (m.kind.endsWith('_customer')) sentRows.push({ kind: m.kind, username: m.payload.username, count: Number(m.payload.count || 0), email: m.recipients[0] });
+    } catch (e) {
+      await fetch(WORKER_URL + '/api/outbox/mark', { method: 'POST', headers: h, body: JSON.stringify({ id: m.id, status: 'failed', error: String(e.message).slice(0, 120) }) }); failed++;
+    }
+  }
+  console.log(`sent ${sent}, failed ${failed}, credit notices waiting for their slot ${waiting}`);
+  if (sentRows.length) {
+    await tgSummary(sentRows);
+    for (const credit of [false, true]) {
+      const by = new Map();
+      for (const r of sentRows.filter((r) => (r.kind === 'credit_customer') === credit)) { const o = by.get(r.username) || { username: r.username, count: 0, email: r.email }; o.count += r.count; by.set(r.username, o); }
+      if (!by.size || !(pend.adminEmails || []).length) continue;
+      const m = adminReportEmail([...by.values()], credit, pend.latestFile, pend.fileInvoices);
+      await tr.sendMail({ from: EMAIL_USER, to: pend.adminEmails.join(','), subject: m.subject, html: m.html });
+    }
+  }
+  if (failed) await alertOwner(`<b>⚠️ تنبيه: فشل إرسال ${failed} إشعار</b>\n(راجع تشغيل GitHub Actions)`);
+} catch (e) {
+  console.log('run failed: ' + String(e.message).slice(0, 120));
+  await alertOwner('<b>⚠️ تنبيه: فشل تشغيل إرسال الإشعارات</b>\n' + String(e.message).slice(0, 120));
+  process.exit(1);
+}
