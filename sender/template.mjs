@@ -4,6 +4,7 @@ const num = (n) => Number(n || 0).toLocaleString('en-US', { minimumFractionDigit
 // link = the program site address (the v2 site). Old emails had the same "open the system" button, pointing to the old site.
 export function invoiceEmail(payload, lang = 'ar', link = '', kind = 'invoice_customer') {
   const en = lang === 'en', credit = String(kind).startsWith('credit');
+  if (!en) return credit ? oldCreditEmail(payload) : oldInvoiceEmail(payload);
   const color = credit ? '#c62828' : '#4361ee', head = credit ? '#c62828' : '#1e3c72';
   const T = en
     ? { title: credit ? '🔴 New credit note' : '🆕 New invoices', co: 'Damietta Container & Cargo Handling Co.', hi: 'Hello', cnt: credit ? 'credit notes added' : 'invoices added', n: credit ? 'Credit note no.' : 'Invoice no.', v: 'Vessel', t: 'Total', d: 'Date', a: 'Amount', tx: 'Tax', open: '🔗 Open the invoice system', foot: 'Automatic message from the invoice system' }
@@ -40,4 +41,131 @@ export function paymentEmail(p, link = '', lang = 'ar') {
 export function paymentTelegram(subject, p) {
   const m = METHODS[p.method] || p.method || '-';
   return `<b>${esc(subject)}</b>\n━━━━━━━━━━━━━━━━\n📋 ${esc(p.paymentId)}\n👤 <b>${esc(p.customerId)}</b>\n💰 ${Number(p.amount).toFixed(2)} ${esc(p.currency)}\n💳 ${esc(m)} · 📅 ${esc(p.date)}\n📌 ${p.status === 'pending' ? 'قيد الانتظار ⏳' : 'مؤكد ✅'}\n👨‍💻 ${esc(p.by)}`;
+}
+
+// ---- Exact copies of the OLD job's Arabic emails (the old job only ever sent Arabic). ----
+const fm = (n) => Number(n || 0).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+const SITE = 'https://revenudchc-boop.github.io/DCHC-Inv/';
+export function oldInvoiceEmail(p) {
+  const shown = p.shown || [], count = p.count || shown.length;
+  const list = shown.map((x) => `<tr>
+            <td style="padding:8px;border-bottom:1px solid #ddd;">${esc(x.finalNumber || '-')}</td>
+            <td style="padding:8px;border-bottom:1px solid #ddd;">${esc(x.vessel || '-')}</td>
+            <td style="padding:8px;border-bottom:1px solid #ddd;">${esc(x.bl || '-')}</td>
+            <td style="padding:8px;border-bottom:1px solid #ddd;font-weight:bold;">${fm(x.total)} ${esc(x.currency)}</td>
+        </tr>`).join('');
+  const more = count > 10 ? `<p style="color:#666;">... و ${count - 10} فاتورة أخرى</p>` : '';
+  const gt = p.grandTotal != null ? p.grandTotal : shown.reduce((a, b) => a + Number(b.total || 0), 0);
+  const gc = p.grandCurrency || (shown.length ? shown[shown.length - 1].currency : 'EGP');
+  return `<div dir="rtl" style="font-family:Tahoma;max-width:600px;margin:0 auto;background:#f5f5f5;padding:20px;">
+        <div style="background:#1e3c72;color:white;padding:20px;text-align:center;border-radius:10px 10px 0 0;">
+            <h2 style="margin:0;">🆕 فواتير جديدة</h2>
+            <p style="margin:10px 0 0;">شركة دمياط لتداول الحاويات و البضائع</p>
+        </div>
+        <div style="background:white;padding:20px;border-radius:0 0 10px 10px;">
+            <p>مرحباً <strong>${esc(p.username)}</strong>،</p>
+            <p style="color:#10b981;text-align:center;font-size:1.2em;">تم إضافة <strong>${count}</strong> فاتورة جديدة</p>
+            <table style="width:100%;border-collapse:collapse;margin:20px 0;">
+                <thead><tr style="background:#4361ee;color:white;">
+                    <th style="padding:10px;">رقم الفاتورة</th>
+                    <th style="padding:10px;">السفينة</th>
+                    <th style="padding:10px;">البوليصة</th>
+                    <th style="padding:10px;">الإجمالي</th>
+                </tr></thead>
+                <tbody>${list}</tbody>
+            </table>
+            ${more}
+            <div style="background:#e8f4f8;padding:15px;border-radius:8px;text-align:center;margin-top:15px;">
+                <strong style="font-size:1.1em;">الإجمالي الكلي: ${fm(gt)} ${esc(gc)}</strong>
+            </div>
+            <div style="text-align:center;margin:30px 0;">
+                <a href="${SITE}" style="background:#4361ee;color:white;text-decoration:none;padding:12px 30px;border-radius:50px;display:inline-block;">🔗 فتح نظام الفواتير</a>
+            </div>
+            <hr><p style="color:#999;font-size:0.8em;text-align:center;">رسالة تلقائية من نظام الفواتير - شركة دمياط لتداول الحاويات</p>
+        </div>
+    </div>`;
+}
+export function oldCreditEmail(p) {
+  const shown = p.shown || [], count = p.count || shown.length;
+  const list = shown.map((c) => {
+    const a = Number(c.amount) || 0, t = Number(c.tax) || 0;
+    return `<tr>
+            <td style="padding:8px;border-bottom:1px solid #ddd;">${esc(c.finalNumber || c.serial || '-')}</td>
+            <td style="padding:8px;border-bottom:1px solid #ddd;">${esc(c.date ? String(c.date).split('T')[0] : '-')}</td>
+            <td style="padding:8px;border-bottom:1px solid #ddd;">${a.toFixed(2)}</td>
+            <td style="padding:8px;border-bottom:1px solid #ddd;">${t.toFixed(2)}</td>
+            <td style="padding:8px;border-bottom:1px solid #ddd;"><strong>${(a + t).toFixed(2)} ${esc(c.currency || 'EGP')}</strong></td>
+        </tr>`; }).join('');
+  const more = count > 10 ? `<p style="color:#666;">... و ${count - 10} إشعار آخر</p>` : '';
+  return `<div dir="rtl" style="font-family:Tahoma;max-width:600px;margin:0 auto;background:#f5f5f5;padding:20px;">
+        <div style="background:#c62828;color:white;padding:20px;text-align:center;border-radius:10px 10px 0 0;">
+            <h2 style="margin:0;">🔴 إشعار خصم جديد</h2>
+            <p style="margin:10px 0 0;">شركة دمياط لتداول الحاويات و البضائع</p>
+        </div>
+        <div style="background:white;padding:20px;border-radius:0 0 10px 10px;">
+            <p>مرحباً <strong>${esc(p.username)}</strong>،</p>
+            <p style="color:#c62828;text-align:center;font-size:1.2em;">تم إضافة <strong>${count}</strong> إشعار خصم جديد</p>
+            <table style="width:100%;border-collapse:collapse;margin:20px 0;">
+                <thead><tr style="background:#c62828;color:white;"><th>رقم الإشعار</th><th>التاريخ</th><th>المبلغ</th><th>الضريبة</th><th>الإجمالي</th></tr></thead>
+                <tbody>${list}</tbody>
+            </table>
+            ${more}
+            <div style="text-align:center;margin:30px 0;">
+                <a href="${SITE}" style="background:#c62828;color:white;text-decoration:none;padding:12px 30px;border-radius:50px;">🔗 فتح نظام الفواتير</a>
+            </div>
+            <hr><p style="color:#999;font-size:0.8em;text-align:center;">رسالة تلقائية من نظام الفواتير</p>
+        </div>
+    </div>`;
+}
+// summary = [{username, count, email}], credit = true for the credit-note report
+export function adminReportEmail(summary, credit, latestFile, allInvoices) {
+  const total = summary.reduce((a, s) => a + s.count, 0);
+  const when = new Date().toLocaleString('ar-EG', { timeZone: 'Africa/Cairo' });
+  const rows = summary.map((s) => `<tr><td style="padding:8px;border-bottom:1px solid #ddd;">${esc(s.username)}</td>
+                <td style="padding:8px;border-bottom:1px solid #ddd;">${s.count}</td>
+                <td style="padding:8px;border-bottom:1px solid #ddd;font-size:0.8em;">${esc(s.email)}</td></tr>`).join('');
+  const day = new Date().toLocaleDateString('ar-EG', { timeZone: 'Africa/Cairo' });
+  const html = credit
+    ? `<div dir="rtl" style="font-family:Tahoma;max-width:600px;margin:0 auto;background:#f5f5f5;padding:20px;">
+        <div style="background:#c62828;color:white;padding:20px;text-align:center;border-radius:10px 10px 0 0;">
+            <h2 style="margin:0;">🔴 تقرير إشعارات الخصم الجديدة</h2>
+            <p style="margin:10px 0 0;">شركة دمياط لتداول الحاويات و البضائع</p>
+        </div>
+        <div style="background:white;padding:20px;border-radius:0 0 10px 10px;">
+            <div style="text-align:center;padding:15px;background:#fce4ec;border-radius:8px;margin-bottom:20px;">
+                <div style="font-size:2em;font-weight:bold;color:#c62828;">${total}</div>
+                <div style="font-size:0.9em;color:#555;">إجمالي إشعارات الخصم الجديدة</div>
+            </div>
+            <table style="width:100%;border-collapse:collapse;margin:10px 0;">
+                <thead><tr style="background:#c62828;color:white;"><th>المستخدم</th><th>عدد الإشعارات</th><th>البريد</th></tr></thead>
+                <tbody>${rows}</tbody>
+            </table>
+            <hr>
+            <p style="color:#999;font-size:0.8em;text-align:center;">🕐 ${when}</p>
+            <p style="color:#999;font-size:0.7em;text-align:center;">رسالة تلقائية من نظام الفواتير</p>
+        </div>
+    </div>`
+    : `<div dir="rtl" style="font-family:Tahoma;max-width:600px;margin:0 auto;background:#f5f5f5;padding:20px;">
+        <div style="background:#1e3c72;color:white;padding:20px;text-align:center;border-radius:10px 10px 0 0;">
+            <h2 style="margin:0;">📊 تقرير الفواتير الجديدة</h2>
+            <p style="margin:10px 0 0;">شركة دمياط لتداول الحاويات و البضائع</p>
+        </div>
+        <div style="background:white;padding:20px;border-radius:0 0 10px 10px;">
+            <div style="text-align:center;padding:15px;background:#e8f4f8;border-radius:8px;margin-bottom:20px;">
+                <div style="font-size:2em;font-weight:bold;color:#1e3c72;">${total}</div>
+                <div style="font-size:0.9em;color:#555;">إجمالي الفواتير الجديدة</div>
+            </div>
+            <table style="width:100%;border-collapse:collapse;margin:10px 0;">
+                <thead><tr style="background:#4361ee;color:white;"><th>المستخدم</th><th>عدد الفواتير</th><th>البريد</th></tr></thead>
+                <tbody>${rows}</tbody>
+            </table>
+            <hr>
+            <p style="color:#999;font-size:0.8em;text-align:center;">
+                📁 الملف: ${esc(latestFile || 'غير معروف')} | 📄 إجمالي الفواتير: ${allInvoices || 0}<br>
+                🕐 ${when}
+            </p>
+            <p style="color:#999;font-size:0.7em;text-align:center;">رسالة تلقائية من نظام الفواتير</p>
+        </div>
+    </div>`;
+  return { subject: `${credit ? '🔴 تقرير إشعارات الخصم' : '📊 تقرير الفواتير'} - ${day}`, html };
 }
