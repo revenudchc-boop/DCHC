@@ -9,6 +9,9 @@ on:
       test_to:
         description: 'test mode: send only to this address'
         required: false
+      summary_test:
+        description: 'send only the Telegram summary of the queue to the owner chat'
+        required: false
 permissions:
   contents: read
 jobs:
@@ -24,6 +27,7 @@ jobs:
         working-directory: sender
         env:
           COUNTS_ONLY: '1'
+          SUMMARY_TEST: ${{ github.event.inputs.summary_test }}
           ITEM_ID: ${{ github.event.inputs.item_id }}
           TEST_TO: ${{ github.event.inputs.test_to }}
           WORKER_URL: ${{ secrets.WORKER_URL }}
