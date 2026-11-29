@@ -1,0 +1,27 @@
+name: DCHC v2 sample email test
+on:
+  workflow_dispatch:
+    inputs:
+      to:
+        description: 'address that receives the sample'
+        required: true
+permissions:
+  contents: read
+defaults:
+  run:
+    working-directory: v2test
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - run: npm install --no-audit --no-fund
+      - run: node test-mail.mjs
+        env:
+          EMAIL_USER: ${{ secrets.EMAIL_USER }}
+          EMAIL_PASS: ${{ secrets.EMAIL_PASS }}
+          TEST_TO: ${{ github.event.inputs.to }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
