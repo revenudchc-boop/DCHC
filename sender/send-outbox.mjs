@@ -21,7 +21,7 @@ if (process.env.ITEM_ID) {
   console.log(test ? 'test email sent to the test address (1 recipient)' : 'sent to ' + it.recipients.length + ' recipients');
   if (test) {
     if (TELEGRAM_BOT_TOKEN && TELEGRAM_CHAT_ID) {
-      const t = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: TELEGRAM_CHAT_ID, text: '[TEST] ' + telegramText(it.subject, it.payload) }) });
+      const t = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: TELEGRAM_CHAT_ID, parse_mode: 'HTML', text: '[TEST] ' + telegramText(it.subject, it.payload) }) });
       console.log('telegram test status ' + t.status);
     }
   } else {
@@ -38,7 +38,7 @@ for (const m of pend.rows || []) {
   try {
     if (m.kind && m.kind.endsWith('_telegram')) {
       if (!TELEGRAM_BOT_TOKEN || !TELEGRAM_CHAT_ID) throw new Error('telegram not configured');
-      const t = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: TELEGRAM_CHAT_ID, text: m.kind === 'payment_admin_telegram' ? paymentTelegram(m.subject, m.payload) : telegramText(m.subject, m.payload), parse_mode: 'HTML' }) });
+      const t = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: TELEGRAM_CHAT_ID, parse_mode: 'HTML', text: m.kind === 'payment_admin_telegram' ? paymentTelegram(m.subject, m.payload) : telegramText(m.subject, m.payload), parse_mode: 'HTML' }) });
       if (!t.ok) throw new Error('telegram ' + t.status);
     } else await tr.sendMail({ from: EMAIL_USER, to: m.recipients.join(','), subject: m.subject, html: m.kind === 'payment_admin_email' ? paymentEmail(m.payload, process.env.SITE_URL || 'https://revenudchc-boop.github.io/DCHC-Inv-Turso-v2/', m.lang) : invoiceEmail(m.payload, m.lang, process.env.SITE_URL || 'https://revenudchc-boop.github.io/DCHC-Inv-Turso-v2/', m.kind) });
     await fetch(WORKER_URL + '/api/outbox/mark', { method: 'POST', headers: h, body: JSON.stringify({ id: m.id, status: 'sent' }) }); sent++;
