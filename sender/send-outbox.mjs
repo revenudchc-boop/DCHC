@@ -49,11 +49,11 @@ if (process.env.ITEM_ID) {
   if (!it.id) { console.log('item not found'); process.exit(1); }
   const test = (process.env.TEST_TO || '').trim();
   const trx = nodemailer.createTransport({ service: 'gmail', auth: { user: EMAIL_USER, pass: EMAIL_PASS } });
-  await trx.sendMail({ from: EMAIL_USER, to: test || it.recipients.join(','), subject: (test ? '[TEST] ' : '') + it.subject, html: invoiceEmail(it.payload, it.lang || 'ar', process.env.SITE_URL || 'https://revenudchc-boop.github.io/DCHC-Inv/', it.kind) });
+  await trx.sendMail({ from: EMAIL_USER, to: test || it.recipients.join(','), subject: (test ? '[TEST] ' : '') + it.subject, html: it.kind === 'payment_admin_email' ? paymentEmail(it.payload, 'https://revenudchc-boop.github.io/DCHC-Inv/', it.lang || 'ar') : invoiceEmail(it.payload, it.lang || 'ar', 'https://revenudchc-boop.github.io/DCHC-Inv/', it.kind) });
   console.log(test ? 'test email sent to the test address (1 recipient)' : 'sent to ' + it.recipients.length + ' recipients');
   if (test) {
     if (TELEGRAM_BOT_TOKEN && TELEGRAM_CHAT_ID) {
-      const t = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: TELEGRAM_CHAT_ID, parse_mode: 'HTML', text: '[TEST] ' + telegramText(it.subject, it.payload) }) });
+      const t = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: TELEGRAM_CHAT_ID, parse_mode: 'HTML', text: '[TEST] ' + (it.kind === 'payment_admin_email' ? paymentTelegram(it.subject, it.payload) : telegramText(it.subject, it.payload)) }) });
       console.log('telegram test status ' + t.status);
     }
   } else {
