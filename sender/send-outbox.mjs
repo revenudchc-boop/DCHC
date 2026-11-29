@@ -1,0 +1,49 @@
+// Sends the pending rows of the v2 outbox through the existing Gmail account (EMAIL_USER / EMAIL_PASS secrets).
+// Only prints counts. Never prints addresses, names or amounts: the Actions log of a public repo is public.
+import nodemailer from 'nodemailer';
+import { invoiceEmail, telegramText, paymentEmail, paymentTelegram } from './template.mjs';
+const { TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID } = process.env;
+const { WORKER_URL, OUTBOX_TOKEN, EMAIL_USER, EMAIL_PASS } = process.env;
+if (!WORKER_URL || !OUTBOX_TOKEN || !EMAIL_USER || !EMAIL_PASS) { console.log('missing configuration'); process.exit(1); }
+const h = { Authorization: 'Bearer ' + OUTBOX_TOKEN, 'Content-Type': 'application/json' };
+if (process.env.COUNTS_ONLY) {
+  const c = await (await fetch(WORKER_URL + '/api/outbox/user-counts', { headers: h })).json();
+  console.log('users seen by the workflow: total ' + c.total + ', active ' + c.active + ', active non-admin ' + c.activeNonAdmin + ', active non-admin with email ' + c.activeNonAdminWithEmail);
+  if (!process.env.ITEM_ID) process.exit(0);
+}
+// One-off mode: ITEM_ID set. TEST_TO set = send that single notice ONLY to TEST_TO and mark nothing.
+if (process.env.ITEM_ID) {
+  const it = await (await fetch(WORKER_URL + '/api/outbox/item?id=' + encodeURIComponent(process.env.ITEM_ID), { headers: h })).json();
+  if (!it.id) { console.log('item not found'); process.exit(1); }
+  const test = (process.env.TEST_TO || '').trim();
+  const trx = nodemailer.createTransport({ service: 'gmail', auth: { user: EMAIL_USER, pass: EMAIL_PASS } });
+  await trx.sendMail({ from: EMAIL_USER, to: test || it.recipients.join(','), subject: (test ? '[TEST] ' : '') + it.subject, html: invoiceEmail(it.payload, it.lang || 'ar', process.env.SITE_URL || 'https://revenudchc-boop.github.io/DCHC-Inv/', it.kind) });
+  console.log(test ? 'test email sent to the test address (1 recipient)' : 'sent to ' + it.recipients.length + ' recipients');
+  if (test) {
+    if (TELEGRAM_BOT_TOKEN && TELEGRAM_CHAT_ID) {
+      const t = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: TELEGRAM_CHAT_ID, text: '[TEST] ' + telegramText(it.subject, it.payload) }) });
+      console.log('telegram test status ' + t.status);
+    }
+  } else {
+    await fetch(WORKER_URL + '/api/outbox/mark', { method: 'POST', headers: h, body: JSON.stringify({ id: it.id, status: 'sent' }) });
+    console.log('marked sent');
+  }
+  process.exit(0);
+}
+const pend = await (await fetch(WORKER_URL + '/api/outbox/pending', { headers: h })).json();
+if (!pend.enabled) { console.log('sending is OFF in the app, nothing sent'); process.exit(0); }
+const tr = nodemailer.createTransport({ service: 'gmail', auth: { user: EMAIL_USER, pass: EMAIL_PASS } });
+let sent = 0, failed = 0;
+for (const m of pend.rows || []) {
+  try {
+    if (m.kind && m.kind.endsWith('_telegram')) {
+      if (!TELEGRAM_BOT_TOKEN || !TELEGRAM_CHAT_ID) throw new Error('telegram not configured');
+      const t = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: TELEGRAM_CHAT_ID, text: m.kind === 'payment_admin_telegram' ? paymentTelegram(m.subject, m.payload) : telegramText(m.subject, m.payload), parse_mode: 'HTML' }) });
+      if (!t.ok) throw new Error('telegram ' + t.status);
+    } else await tr.sendMail({ from: EMAIL_USER, to: m.recipients.join(','), subject: m.subject, html: m.kind === 'payment_admin_email' ? paymentEmail(m.payload, process.env.SITE_URL || 'https://revenudchc-boop.github.io/DCHC-Inv-Turso-v2/', m.lang) : invoiceEmail(m.payload, m.lang, process.env.SITE_URL || 'https://revenudchc-boop.github.io/DCHC-Inv-Turso-v2/', m.kind) });
+    await fetch(WORKER_URL + '/api/outbox/mark', { method: 'POST', headers: h, body: JSON.stringify({ id: m.id, status: 'sent' }) }); sent++;
+  } catch (e) {
+    await fetch(WORKER_URL + '/api/outbox/mark', { method: 'POST', headers: h, body: JSON.stringify({ id: m.id, status: 'failed', error: String(e.message).slice(0, 120) }) }); failed++;
+  }
+}
+console.log(`sent ${sent}, failed ${failed}`);
