@@ -1,0 +1,34 @@
+name: send-new-notifications
+# Manual only. No schedule. Auto-send is added only after the owner says so.
+on:
+  workflow_dispatch:
+    inputs:
+      item_id:
+        description: 'notice id (empty = only count users)'
+        required: false
+      test_to:
+        description: 'test mode: send only to this address'
+        required: false
+permissions:
+  contents: read
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - run: npm install --no-audit --no-fund
+        working-directory: sender
+      - run: node send-outbox.mjs
+        working-directory: sender
+        env:
+          COUNTS_ONLY: '1'
+          ITEM_ID: ${{ github.event.inputs.item_id }}
+          TEST_TO: ${{ github.event.inputs.test_to }}
+          WORKER_URL: ${{ secrets.WORKER_URL }}
+          OUTBOX_TOKEN: ${{ secrets.OUTBOX_TOKEN }}
+          EMAIL_USER: ${{ secrets.EMAIL_USER }}
+          EMAIL_PASS: ${{ secrets.EMAIL_PASS }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
