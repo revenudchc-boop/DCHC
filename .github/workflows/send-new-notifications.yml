@@ -1,6 +1,8 @@
 name: send-new-notifications
-# Manual only. No schedule. Auto-send is added only after the owner says so.
+# Runs every 5 minutes (invoices; credit notes go out on every second slot, i.e. every 10 minutes). The send switch lives in the app database (app_meta sending_enabled).
 on:
+  schedule:
+    - cron: '*/5 * * * *'
   workflow_dispatch:
     inputs:
       item_id:
@@ -26,7 +28,7 @@ jobs:
       - run: node send-outbox.mjs
         working-directory: sender
         env:
-          COUNTS_ONLY: '1'
+          COUNTS_ONLY: ${{ github.event_name == 'workflow_dispatch' && '1' || '' }}
           SUMMARY_TEST: ${{ github.event.inputs.summary_test }}
           ITEM_ID: ${{ github.event.inputs.item_id }}
           TEST_TO: ${{ github.event.inputs.test_to }}
@@ -36,3 +38,10 @@ jobs:
           EMAIL_PASS: ${{ secrets.EMAIL_PASS }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      - name: alert on failure
+        if: failure()
+        run: |
+          curl -s -o /dev/null "https://api.telegram.org/bot${TG_TOKEN}/sendMessage" --data-urlencode "chat_id=${TG_CHAT}" --data-urlencode "text=⚠️ فشل تشغيل إرسال الإشعارات (GitHub Actions)"
+        env:
+          TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TG_CHAT: ${{ secrets.TELEGRAM_CHAT_ID }}
