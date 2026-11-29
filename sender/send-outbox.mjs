@@ -1,7 +1,7 @@
 // Sends the pending rows of the v2 outbox through the existing Gmail account (EMAIL_USER / EMAIL_PASS secrets).
 // Only prints counts. Never prints addresses, names or amounts: the Actions log of a public repo is public.
 import nodemailer from 'nodemailer';
-import { invoiceEmail, telegramText, paymentEmail, paymentTelegram } from './template.mjs';
+import { oldInvoiceEmail, oldCreditEmail, adminReportEmail, invoiceEmail, telegramText, paymentEmail, paymentTelegram } from './template.mjs';
 const { TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID } = process.env;
 const { WORKER_URL, OUTBOX_TOKEN, EMAIL_USER, EMAIL_PASS } = process.env;
 if (!WORKER_URL || !OUTBOX_TOKEN || !EMAIL_USER || !EMAIL_PASS) { console.log('missing configuration'); process.exit(1); }
@@ -24,6 +24,18 @@ if (process.env.SUMMARY_TEST === 'true') {
   const q = await (await fetch(WORKER_URL + '/api/outbox/queue-summary', { headers: h })).json();
   console.log('queue notices ' + (q.rows || []).length);
   await tgSummary(q.rows || []);
+  const test = (process.env.TEST_TO || '').trim();
+  if (test) {
+    const trs = nodemailer.createTransport({ service: 'gmail', auth: { user: EMAIL_USER, pass: EMAIL_PASS } });
+    for (const credit of [false, true]) {
+      const by = new Map();
+      for (const r of (q.rows || []).filter((r) => (r.kind === 'credit_customer') === credit)) { const o = by.get(r.username) || { username: r.username, count: 0, email: r.email }; o.count += r.count; by.set(r.username, o); }
+      if (!by.size) continue;
+      const m = adminReportEmail([...by.values()], credit, q.latestFile, q.fileInvoices);
+      await trs.sendMail({ from: EMAIL_USER, to: test, subject: '[TEST] ' + m.subject, html: m.html });
+      console.log('admin ' + (credit ? 'credit' : 'invoice') + ' report test sent (1 recipient)');
+    }
+  }
   process.exit(0);
 }
 if (process.env.COUNTS_ONLY) {
