@@ -222,12 +222,14 @@ window.findLinkedInvoice = function (key) {
     setTimeout(() => {
       const ov = document.createElement('div');
       ov.id = 'pwPromptDlg'; ov.className = 'modal'; ov.style.display = 'block';
+      const en = window.DCHC_i18n && window.DCHC_i18n.lang === 'en';
+      const t = en ? { q: 'Do you want to change your password?', c: 'Change', l: 'Remind me later', s: 'Skip' } : { q: 'تحب تغير الباسورد؟', c: 'تغيير', l: 'ذكرني لاحقا', s: 'تخطي' };
       ov.innerHTML = `<div class="modal-content" style="max-width:420px;margin:15vh auto;text-align:center;"><div class="modal-body" style="padding:24px;">
-        <h2 style="margin-bottom:18px;">تحب تغير الباسورد؟</h2>
+        <h2 style="margin-bottom:18px;">${t.q}</h2>
         <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">
-          <button class="btn btn-primary" id="pwpChange">تغيير</button>
-          <button class="btn btn-secondary" id="pwpLater">ذكرني لاحقا</button>
-          <button class="btn btn-secondary" id="pwpSkip">تخطي</button></div></div></div>`;
+          <button class="btn btn-primary" id="pwpChange">${t.c}</button>
+          <button class="btn btn-secondary" id="pwpLater">${t.l}</button>
+          <button class="btn btn-secondary" id="pwpSkip">${t.s}</button></div></div></div>`;
       document.body.appendChild(ov);
       ov.querySelector('#pwpChange').onclick = async () => { ov.remove(); window.showChangePassword && window.showChangePassword(); };
       ov.querySelector('#pwpLater').onclick = async () => { await mark('later'); ov.remove(); };
