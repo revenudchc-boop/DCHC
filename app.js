@@ -874,6 +874,8 @@ async function bootQR(inv, draft) {
   try {
     const d = await api.publicInvoice(inv, draft);
     window.openLegacyInvoice(d);
+    /* old QR page had a "تحميل PDF" button; same PDF export, shown as a floating button */
+    if (!document.getElementById('qrPdfBtn')) document.body.insertAdjacentHTML('beforeend', '<button id="qrPdfBtn" type="button" onclick="exportInvoicePDF()" style="position:fixed;bottom:18px;left:50%;transform:translateX(-50%);z-index:2147483000;background:#4361ee;color:#fff;border:0;border-radius:30px;padding:12px 28px;font:600 15px Cairo,sans-serif;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.3)"><i class="fas fa-file-pdf"></i> تحميل PDF</button>');
   } catch (e) {
     document.body.insertAdjacentHTML('beforeend', '<div id="qrErr" style="position:fixed;inset:0;background:#f0f2f5;color:#222;padding:60px 20px;text-align:center;font-family:Cairo,sans-serif;z-index:2000000" dir="rtl"><h2>الفاتورة غير موجودة</h2><p>تأكد من رقم الفاتورة في الرابط.</p></div>');
   }
