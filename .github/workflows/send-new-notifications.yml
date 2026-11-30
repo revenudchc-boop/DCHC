@@ -1,8 +1,8 @@
 name: send-new-notifications
-# Runs every 5 minutes (invoices; credit notes go out on every second slot, i.e. every 10 minutes). The send switch lives in the app database (app_meta sending_enabled).
+# Runs every 10 minutes at off-peak minutes (:02, :12, ...) because GitHub delays or skips busy */5 slots. Invoices and credit notes both go out each run. The send switch lives in the app database (app_meta sending_enabled).
 on:
   schedule:
-    - cron: '*/5 * * * *'
+    - cron: '2,12,22,32,42,52 * * * *'
   workflow_dispatch:
     inputs:
       item_id:
