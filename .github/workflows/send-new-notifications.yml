@@ -5,6 +5,9 @@ on:
     - cron: '2,12,22,32,42,52 * * * *'
   workflow_dispatch:
     inputs:
+      auto:
+        description: 'set to 1 by the Worker timer: a real send run (not counts only)'
+        required: false
       item_id:
         description: 'notice id (empty = only count users)'
         required: false
@@ -16,6 +19,9 @@ on:
         required: false
 permissions:
   contents: read
+concurrency:
+  group: send-new-notifications
+  cancel-in-progress: false
 jobs:
   send:
     runs-on: ubuntu-latest
@@ -28,7 +34,7 @@ jobs:
       - run: node send-outbox.mjs
         working-directory: sender
         env:
-          COUNTS_ONLY: ${{ github.event_name == 'workflow_dispatch' && '1' || '' }}
+          COUNTS_ONLY: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.auto != '1' && '1' || '' }}
           SUMMARY_TEST: ${{ github.event.inputs.summary_test }}
           ITEM_ID: ${{ github.event.inputs.item_id }}
           TEST_TO: ${{ github.event.inputs.test_to }}
