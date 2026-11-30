@@ -1,8 +1,8 @@
 name: send-new-notifications
-# Runs every 10 minutes at off-peak minutes (:02, :12, ...) because GitHub delays or skips busy */5 slots. Invoices and credit notes both go out each run. The send switch lives in the app database (app_meta sending_enabled).
+# Backup only: the Worker timer starts this workflow whenever notices are waiting (5 min invoices, 10 min credit notes). This schedule runs every 30 minutes (:17, :47) in case that start ever fails. Invoices and credit notes both go out each run. The send switch lives in the app database (app_meta sending_enabled).
 on:
   schedule:
-    - cron: '2,12,22,32,42,52 * * * *'
+    - cron: '17,47 * * * *'
   workflow_dispatch:
     inputs:
       auto:
