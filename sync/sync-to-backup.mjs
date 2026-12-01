@@ -113,17 +113,18 @@ async function main() {
   }
 
   // 3. changed invoices: hash-check the recent window on both sides
-  const win = Math.max(0, Math.min(invWm, after) - 1000);
+  // Whole table, id + hash only (one pass per side; the same rows the id diff in step 4 reads anyway),
+  // so an edit to ANY older invoice is caught, not just the latest ~1000.
   const hashOf = async (side) => {
     const m = new Map();
-    const r = await q(side, 'SELECT id, content_hash FROM invoices WHERE id > ?', [win]);
+    const r = await q(side, 'SELECT id, content_hash FROM invoices');
     for (const row of r.rows) m.set(String(val(row, 0)), val(row, 1));
     return m;
   };
   const [hs, ht] = [await hashOf(FROM), await hashOf(TO)];
   const changed = [...hs.keys()].filter((id) => ht.get(id) !== hs.get(id));
   if (changed.length) {
-    console.log('changed invoices in window: ' + changed.length);
+    console.log('changed invoices (full hash check): ' + changed.length);
     await grabOld(changed);
     for (let i = 0; i < changed.length; i += 200) {
       const part = changed.slice(i, i + 200);
@@ -136,8 +137,7 @@ async function main() {
   // 4. full id diff (weekly = cheap), both directions:
   //    a) repair: ids the primary has but the backup lost (e.g. after an interrupted run)
   //    b) delete: ids the primary deleted, confirmed by a second read, and never a mass delete
-  const idsOf = async (side) => new Set((await q(side, 'SELECT id FROM invoices')).rows.map((r) => String(val(r, 0))));
-  const [isrc, idst] = [await idsOf(FROM), await idsOf(TO)];
+  const [isrc, idst] = [new Set(hs.keys()), new Set(ht.keys())]; // ids from the full scan above (no second scan)
   const missing = [...isrc].filter((id) => !idst.has(id));
   if (missing.length) {
     console.log('repairing invoices missing on backup: ' + missing.length);
