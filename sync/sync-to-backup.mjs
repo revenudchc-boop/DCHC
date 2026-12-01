@@ -62,11 +62,11 @@ async function replaceTable(table) {
   const pks = pkInfo.rows.filter((r) => Number(val(r, pi)) > 0).sort((x, y) => val(x, pi) - val(y, pi)).map((r) => val(r, ni));
   const idx = pks.map((p) => cols.indexOf(p));
   if (!pks.length || idx.some((i) => i < 0)) {
-    // no usable key: compare whole content, full replace only if different
-    const A = src.rows.map(rowKey).sort(), B = dst.rows.map(rowKey).sort();
-    if (A.length === B.length && A.every((x, i) => x === B[i])) { console.log(`${table}: unchanged (${A.length})`); return; }
-    await q(TO, `DELETE FROM ${table}`); writes++;
-    await insertRows(table, cols, src.rows);
+    // no usable key: add rows the backup lacks (compared by content), never delete
+    const have = new Map(); for (const r of dst.rows) { const k = rowKey(r); have.set(k, (have.get(k) || 0) + 1); }
+    const add = []; for (const r of src.rows) { const k = rowKey(r); if (have.get(k)) have.set(k, have.get(k) - 1); else add.push(r); }
+    await insertRows(table, cols, add);
+    console.log(`${table}: ${src.rows.length} rows, added ${add.length} (no deletes)`);
     return;
   }
   const kf = (row) => JSON.stringify(idx.map((i) => { const c = row[i]; return c == null || c.type === 'null' ? null : String(c.value); }));
@@ -74,12 +74,8 @@ async function replaceTable(table) {
   const sm = new Set(), ch = [];
   for (const r of src.rows) { const k = kf(r); sm.add(k); if (dm.get(k) !== rowKey(r)) ch.push(r); }
   const gone = [...dm.keys()].filter((k) => !sm.has(k));
-  for (const k of gone) {
-    const vals = JSON.parse(k);
-    await q(TO, `DELETE FROM ${table} WHERE ${pks.map((p) => p + ' = ?').join(' AND ')}`, vals); writes++;
-  }
   await insertRows(table, cols, ch);
-  console.log(`${table}: ${src.rows.length} rows, changed/new ${ch.length}, removed ${gone.length}`);
+  console.log(`${table}: ${src.rows.length} rows, changed/new ${ch.length}, backup-only kept ${gone.length} (never deleted)`);
 }
 
 async function main() {
@@ -93,76 +89,57 @@ async function main() {
     if (i === 0) await new Promise((r) => setTimeout(r, 10000));
   }
 
-  // 1. watermarks on the backup
-  const invWm = Number(await one(TO, 'SELECT max(id) FROM invoices')) || 0;
-  console.log('watermarks: invoices ' + invWm);
 
-  // 2. new invoices (keyset)
+  // 2-4. invoices: reconcile by invoice number (final_number, UNIQUE), never delete anything on the backup.
+  //   Backup is a failover copy: invoices found only there (uploaded while the primary was down) are kept and just counted.
+  //   One id + number + hash scan per side (same rows read as before). Rules:
+  //   - on primary only            -> copy to backup (unless its id is taken by a different invoice there: reported, not copied)
+  //   - on both, same id, same hash -> nothing
+  //   - on both, same id, hash differs -> primary wins, EXCEPT rows that came from a file the primary never loaded
+  //                                    (loaded on the backup while it was the live one): those are kept, reported
+  //   - same number under a different id -> left alone, reported
   const touched = [];
   const oldNames = new Map();
   const grabOld = async (ids) => { for (let i = 0; i < ids.length; i += 100) { const part = ids.slice(i, i + 100); const r = await q(TO, `SELECT id, detail FROM invoices WHERE id IN (${part.map(() => '?').join(',')})`, part); for (const row of r.rows) { let n = []; try { n = JSON.parse(val(row, 1) || '{}').n || []; } catch {} oldNames.set(String(val(row, 0)), n); } } };
-  let after = invWm;
-  for (;;) {
-    const r = await q(FROM, 'SELECT * FROM invoices WHERE id > ? ORDER BY id LIMIT 2000', [after]);
-    if (!r.rows.length) break;
-    const cols = r.cols.map((c) => c.name);
-    await insertRows('invoices', cols, r.rows);
-    for (const row of r.rows) touched.push(Number(val(row, r.cols.findIndex((c) => c.name === 'id'))));
-    after = touched[touched.length - 1];
-    if (r.rows.length < 2000) break;
-  }
-
-  // 3. changed invoices: hash-check the recent window on both sides
-  // Whole table, id + hash only (one pass per side; the same rows the id diff in step 4 reads anyway),
-  // so an edit to ANY older invoice is caught, not just the latest ~1000.
-  const hashOf = async (side) => {
-    const m = new Map();
-    const r = await q(side, 'SELECT id, content_hash FROM invoices');
-    for (const row of r.rows) m.set(String(val(row, 0)), val(row, 1));
-    return m;
+  const scan = async (side) => {
+    const r = await q(side, 'SELECT id, final_number, content_hash FROM invoices');
+    const byNum = new Map(), byId = new Map();
+    for (const row of r.rows) { const o = { id: String(val(row, 0)), num: String(val(row, 1)), h: val(row, 2) }; byNum.set(o.num, o); byId.set(o.id, o); }
+    return { byNum, byId };
   };
-  const [hs, ht] = [await hashOf(FROM), await hashOf(TO)];
-  const changed = [...hs.keys()].filter((id) => ht.get(id) !== hs.get(id));
-  if (changed.length) {
-    console.log('changed invoices (full hash check): ' + changed.length);
-    await grabOld(changed);
-    for (let i = 0; i < changed.length; i += 200) {
-      const part = changed.slice(i, i + 200);
+  const [P, Bk] = [await scan(FROM), await scan(TO)];
+  const toInsert = [], cand = [], idConflict = [], renumbered = [];
+  for (const p of P.byNum.values()) {
+    const b = Bk.byNum.get(p.num);
+    if (!b) { if (Bk.byId.has(p.id)) idConflict.push(p.num); else toInsert.push(p.id); }
+    else if (b.id !== p.id) renumbered.push(p.num);
+    else if (b.h !== p.h) cand.push(p.id);
+  }
+  const backupOnly = [...Bk.byNum.keys()].filter((n) => !P.byNum.has(n)).length;
+  let kept = [];
+  let toUpdate = cand;
+  if (cand.length) {
+    const pf = new Set((await q(FROM, 'SELECT file_name FROM data_files')).rows.map((r) => String(val(r, 0))));
+    toUpdate = [];
+    for (let i = 0; i < cand.length; i += 200) {
+      const part = cand.slice(i, i + 200);
+      const r = await q(TO, `SELECT id, source_file FROM invoices WHERE id IN (${part.map(() => '?').join(',')})`, part);
+      const sf = new Map(r.rows.map((x) => [String(val(x, 0)), val(x, 1)]));
+      for (const id of part) { const f = sf.get(id); if (f && !pf.has(String(f))) kept.push(id); else toUpdate.push(id); }
+    }
+  }
+  console.log(`invoices: primary ${P.byNum.size}, backup ${Bk.byNum.size} | to add ${toInsert.length}, to update ${toUpdate.length}, backup-only (kept, not deleted) ${backupOnly}, backup edits kept ${kept.length}, id conflicts ${idConflict.length}, same number other id ${renumbered.length}`);
+  if (idConflict.length) console.log('::warning::primary invoices NOT copied, their id is used by a different invoice on the backup: ' + idConflict.slice(0, 20).join(', '));
+  if (renumbered.length) console.log('::warning::same invoice number exists on the backup under another id (left as is): ' + renumbered.length);
+  if (kept.length) console.log('::warning::kept backup version (loaded on the backup, newer than primary): ' + kept.length + ' invoices');
+  await grabOld(toUpdate);
+  for (const list of [toInsert, toUpdate]) {
+    for (let i = 0; i < list.length; i += 200) {
+      const part = list.slice(i, i + 200);
       const r = await q(FROM, `SELECT * FROM invoices WHERE id IN (${part.map(() => '?').join(',')})`, part);
       await insertRows('invoices', r.cols.map((c) => c.name), r.rows);
     }
-    touched.push(...changed.map(Number));
-  }
-
-  // 4. full id diff (weekly = cheap), both directions:
-  //    a) repair: ids the primary has but the backup lost (e.g. after an interrupted run)
-  //    b) delete: ids the primary deleted, confirmed by a second read, and never a mass delete
-  const [isrc, idst] = [new Set(hs.keys()), new Set(ht.keys())]; // ids from the full scan above (no second scan)
-  const missing = [...isrc].filter((id) => !idst.has(id));
-  if (missing.length) {
-    console.log('repairing invoices missing on backup: ' + missing.length);
-    for (let i = 0; i < missing.length; i += 200) {
-      const part = missing.slice(i, i + 200);
-      const r = await q(FROM, `SELECT * FROM invoices WHERE id IN (${part.map(() => '?').join(',')})`, part);
-      await insertRows('invoices', r.cols.map((c) => c.name), r.rows);
-    }
-    touched.push(...missing.map(Number));
-  }
-  let gone = [...idst].filter((id) => !isrc.has(id));
-  if (gone.length > 50) throw new Error('refusing to delete ' + gone.length + ' invoices from the backup - looks wrong, aborting');
-  if (gone.length) {
-    // confirm against a fresh read before deleting anything
-    const recheck = await q(FROM, `SELECT id FROM invoices WHERE id IN (${gone.map(() => '?').join(',')})`, gone);
-    const stillThere = new Set(recheck.rows.map((r) => String(val(r, 0))));
-    gone = gone.filter((id) => !stillThere.has(id));
-    for (const id of gone) {
-      await grabOld([id]);
-      const nm = oldNames.get(String(id)) || [];
-      for (let k = 0; k < nm.length; k += 400) { const p2 = nm.slice(k, k + 400); await q(TO, `DELETE FROM invoice_containers WHERE invoice_id = ? AND container_norm IN (${p2.map(() => '?').join(',')})`, [id, ...p2]); }
-      await q(TO, 'DELETE FROM invoices WHERE id = ?', [id]);
-      writes += 2;
-    }
-    if (gone.length) console.log('deleted on backup: ' + gone.length);
+    touched.push(...list.map(Number));
   }
 
   // 5. containers: derived from the invoice content stored on the backup (detail.n), the same
@@ -204,8 +181,7 @@ async function main() {
       const r = await q(FROM, `SELECT * FROM credit_notes WHERE id IN (${ids.map(() => '?').join(',')})`, ids);
       await insertRows('credit_notes', r.cols.map((c) => c.name), r.rows);
     }
-    for (const id of gone) { await q(TO, 'DELETE FROM credit_notes WHERE id = ?', [id]); writes++; }
-    console.log(`credit_notes: primary=${pm.size} copied/updated=${need.length} removed=${gone.length}`);
+    console.log(`credit_notes: primary=${pm.size} copied/updated=${need.length} backup-only kept=${gone.length}`);
   }
 
   // 7. small tables: full replace (sizes are tens to a few thousand rows)
@@ -228,7 +204,9 @@ async function main() {
   const [cs, ct] = [await one(FROM, 'SELECT count(*) FROM invoices'), await one(TO, 'SELECT count(*) FROM invoices')];
   console.log(`verify: invoices primary=${cs} backup=${ct} | backup sending_enabled=${se} | backup pending=${pend}`);
   if (se !== '0') throw new Error('send switch is not OFF on the backup');
-  if (String(cs) !== String(ct)) throw new Error('invoice counts differ after sync');
+  // backup may hold MORE (failover uploads). Fewer, or a primary invoice that could not be copied, is a failure.
+  if (Number(ct) < Number(cs)) throw new Error(`backup has fewer invoices than the primary (${ct} < ${cs})`);
+  if (idConflict.length) throw new Error(`${idConflict.length} primary invoices could not be copied (see warnings above)`);
   console.log(`done in ${((Date.now() - t0) / 1000).toFixed(1)}s: ${reads} read queries, ~${writes} write ops on backup`);
 }
 
