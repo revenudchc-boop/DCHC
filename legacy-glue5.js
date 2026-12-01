@@ -92,11 +92,22 @@
         nbRows.sort((a, b) => b.id - a.id); nbRows = nbRows.slice(0, 50);
         nbCount += r.count;
         const s = JSON.parse(localStorage.getItem('autoRefresh') || '{"on":false}');
+        /* popup with the new invoices (skipped only when another dialog is already open; the green bar stays as the reminder) */
+        if (!document.getElementById('xDlg')) nbDialog();
         if (s.on && currentPage === 1) { nbHide(); window.dispatchEvent(new Event('dchc:refresh-list')); refreshBell(); return; }
         nbShowBar(); refreshBell(); showNotification(nbText(nbCount), 'success');
       }
     } catch {} finally { nbBusy = false; }
   }
+  /* right after the admin's own import: popup with what was added (since = highest invoice id before the import) */
+  window.__announceNew = async (since) => {
+    try {
+      const r = await DCHC.api.invoicesNew(since, '');
+      if (!(r.count > 0)) return;
+      nbRows = r.rows; nbCount = r.count;
+      nbDialog(); refreshBell();
+    } catch {}
+  };
   window.addEventListener('dchc:list-loaded', nbHide);
   window.addEventListener('dchc:app-ready', () => {
     setInterval(() => checkNew(false), 5 * 60000);
@@ -222,14 +233,12 @@ window.findLinkedInvoice = function (key) {
     setTimeout(() => {
       const ov = document.createElement('div');
       ov.id = 'pwPromptDlg'; ov.className = 'modal'; ov.style.display = 'block';
-      const en = window.DCHC_i18n && window.DCHC_i18n.lang === 'en';
-      const t = en ? { q: 'Do you want to change your password?', c: 'Change', l: 'Remind me later', s: 'Skip' } : { q: 'تحب تغير الباسورد؟', c: 'تغيير', l: 'ذكرني لاحقا', s: 'تخطي' };
       ov.innerHTML = `<div class="modal-content" style="max-width:420px;margin:15vh auto;text-align:center;"><div class="modal-body" style="padding:24px;">
-        <h2 style="margin-bottom:18px;">${t.q}</h2>
+        <h2 style="margin-bottom:18px;">تحب تغير الباسورد؟</h2>
         <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">
-          <button class="btn btn-primary" id="pwpChange">${t.c}</button>
-          <button class="btn btn-secondary" id="pwpLater">${t.l}</button>
-          <button class="btn btn-secondary" id="pwpSkip">${t.s}</button></div></div></div>`;
+          <button class="btn btn-primary" id="pwpChange">تغيير</button>
+          <button class="btn btn-secondary" id="pwpLater">ذكرني لاحقا</button>
+          <button class="btn btn-secondary" id="pwpSkip">تخطي</button></div></div></div>`;
       document.body.appendChild(ov);
       ov.querySelector('#pwpChange').onclick = async () => { ov.remove(); window.showChangePassword && window.showChangePassword(); };
       ov.querySelector('#pwpLater').onclick = async () => { await mark('later'); ov.remove(); };

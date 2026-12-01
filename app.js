@@ -598,6 +598,8 @@ async function doUpload() {
   const dry = $('#dryRun').checked;
   $('#uploadBtn').disabled = true;
   try {
+    let prevMax = null;
+    try { if (!dry) prevMax = (await api.invoicesNew(999999999, '')).maxId; } catch {}
     for (const f of files) {
       const started = Date.now();
       log(`— ${f.name}: قراءة (${(f.size / 1048576).toFixed(1)} MB)…`);
@@ -630,6 +632,7 @@ async function doUpload() {
       else log(`${f.name}: جديد ${res.new}، معدّل ${res.changed}، بدون تغيير (تم تخطيه) ${res.unchanged}${res.moved ? `، انتقلت من ملف آخر إلى هذا الملف ${res.moved} (آخر رفع هو الأحدث)` : ''} — في ${((Date.now() - started) / 1000).toFixed(1)}ث`, 'success');
     }
     await loadFiles();
+    if (prevMax != null && window.__announceNew) window.__announceNew(prevMax);
   } catch (e) {
     log('فشل الرفع: ' + e.message, 'error');
   } finally {
