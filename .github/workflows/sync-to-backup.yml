@@ -2,12 +2,16 @@ name: sync-to-backup
 # Weekly one-way copy: primary database -> backup database. Friday 01:17 UTC (about 03:17 Cairo, winter), away from working hours.
 # Copies only what changed. Never touches the backup send switch (stays 0) and never runs the sender.
 # To turn it off: Actions tab > sync-to-backup > "..." > Disable workflow (or delete this file).
+# A second run at 02:17 UTC is a safety net in case GitHub skips the first one. It exits at once (a few seconds, no database access)
+# if a successful run already happened in the last 5 days.
 on:
   schedule:
     - cron: '17 1 * * 5'
+    - cron: '17 2 * * 5'
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: sync-to-backup
   cancel-in-progress: false
@@ -16,11 +20,24 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Skip the safety-net run if this week already succeeded
+        id: gate
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          since=$(date -u -d '5 days ago' +%Y-%m-%dT%H:%M:%SZ)
+          n=$(curl -sf -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/${{ github.repository }}/actions/workflows/sync-to-backup.yml/runs?status=success&created=%3E$since&per_page=1" | grep -o '"total_count": *[0-9]*' | grep -o '[0-9]*$' || echo 0)
+          echo "successful runs in the last 5 days: ${n:-0}"
+          if [ "${n:-0}" -gt 0 ]; then echo "skip=true" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.gate.outputs.skip != 'true'
+        uses: actions/checkout@v4
+      - if: steps.gate.outputs.skip != 'true'
+        uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node sync/sync-to-backup.mjs
+      - if: steps.gate.outputs.skip != 'true'
+        run: node sync/sync-to-backup.mjs
         env:
           SYNC_FROM_URL: ${{ secrets.SYNC_FROM_URL }}
           SYNC_FROM_TOKEN: ${{ secrets.SYNC_FROM_TOKEN }}
